@@ -733,15 +733,27 @@ function setupThreeScene() {
   loadHeartModel();
   applyOrganToggles();
 
-  window.addEventListener('resize', () => {
-    if (!sceneContainer) {
+  const syncThreeRendererSize = () => {
+    if (!sceneContainer || !camera || !renderer) {
       return;
     }
 
-    camera.aspect = sceneContainer.clientWidth / sceneContainer.clientHeight;
+    const width = sceneContainer.clientWidth;
+    const height = sceneContainer.clientHeight;
+    if (!width || !height) {
+      return;
+    }
+
+    camera.aspect = width / height;
     camera.updateProjectionMatrix();
-    renderer.setSize(sceneContainer.clientWidth, sceneContainer.clientHeight);
-  });
+    renderer.setSize(width, height);
+  };
+
+  window.addEventListener('resize', syncThreeRendererSize);
+  if (typeof ResizeObserver !== 'undefined' && sceneContainer) {
+    const observer = new ResizeObserver(syncThreeRendererSize);
+    observer.observe(sceneContainer);
+  }
 }
 
 async function loadObjWithMtl(baseUrl, mtlFile, objFile, targetSize) {
@@ -1554,9 +1566,10 @@ function updateAnatomicalLabels() {
     }
   });
 
-  const minY = 56; // Keep clear of top HUD tags
-  const maxY = stageH - 34;
-  const minGap = 48;
+  const isCompactMobile = stageW < 520;
+  const minY = isCompactMobile ? 38 : 56; // Keep clear of top HUD tags
+  const maxY = stageH - (isCompactMobile ? 22 : 34);
+  const minGap = isCompactMobile ? 28 : 48;
 
   resolveLabelColumnCollisions(leftColumn, minGap, minY, maxY);
   resolveLabelColumnCollisions(rightColumn, minGap, minY, maxY);
@@ -1564,14 +1577,26 @@ function updateAnatomicalLabels() {
   const renderColumn = (column, isLeft) => {
     column.forEach((entry) => {
       const { el, line, halo, dot, ax, ay, boxW, boxH, labelY } = entry;
-      const margin = 12;
-      const horizontalReach = Math.min(135, Math.max(72, stageW * 0.16));
+      const margin = isCompactMobile ? 8 : 12;
+      const horizontalReach = isCompactMobile
+        ? Math.max(36, stageW * 0.14)
+        : Math.min(135, Math.max(72, stageW * 0.16));
 
       let boxX;
       let edgeX;
       let elbowX;
 
-      if (isLeft) {
+      if (isCompactMobile) {
+        if (isLeft) {
+          boxX = margin;
+          edgeX = boxX + boxW;
+          elbowX = Math.min(ax - 8, edgeX + 10);
+        } else {
+          boxX = Math.max(margin, stageW - boxW - margin);
+          edgeX = boxX;
+          elbowX = Math.max(ax + 8, edgeX - 10);
+        }
+      } else if (isLeft) {
         boxX = THREE.MathUtils.clamp(ax - horizontalReach - boxW, margin, Math.max(margin, ax - boxW - 22));
         edgeX = boxX + boxW;
         elbowX = Math.min(ax - 12, edgeX + 16);
