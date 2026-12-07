@@ -36,6 +36,9 @@
             <video id="video" autoplay playsinline muted></video>
             <canvas id="poseCanvas"></canvas>
             <div id="sceneContainer" aria-label="Visão 3D do cérebro, coração e pulmões"></div>
+            <div id="labelsLayer" class="labels-layer" aria-hidden="true">
+              <svg id="labelsSvg" class="labels-svg"></svg>
+            </div>
 
             <div class="stage-hud-top">
               <span class="hud-tag">ESPELHAMENTO ATIVO</span>
@@ -49,6 +52,11 @@
             </span>
 
             <div class="quick-toggles">
+              <label class="chip-toggle" title="Exibir ou ocultar rótulos anatômicos educativos sobre os órgãos">
+                <input id="toggleLabels" type="checkbox" checked />
+                <span>Rótulos Anatômicos</span>
+              </label>
+
               <label class="chip-toggle" title="Exibir ou ocultar as linhas guia do esqueleto">
                 <input id="toggleSkeleton" type="checkbox" checked />
                 <span>Guia Corporal</span>
@@ -63,6 +71,28 @@
         </section>
 
         <aside class="side-panel">
+          <div class="panel-section">
+            <div class="section-header">
+              <h2>REGIÃO DE ESTUDO</h2>
+              <span class="section-subtitle">1 foco por vez</span>
+            </div>
+
+            <div class="mode-switcher" role="group" aria-label="Modo de visualização anatômica">
+              <button class="mode-btn active" type="button" data-mode="head">
+                Cabeça
+              </button>
+              <button class="mode-btn" type="button" data-mode="torso">
+                Tórax
+              </button>
+              <button class="mode-btn" type="button" data-mode="full">
+                Completo
+              </button>
+            </div>
+            <p id="modeHint" class="mode-hint">
+              Aproxime o rosto da câmera para estudar o Cérebro em detalhes.
+            </p>
+          </div>
+
           <div class="panel-section">
             <div class="section-header">
               <h2>ÓRGÃOS 3D</h2>

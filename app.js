@@ -13,8 +13,12 @@ const fpsBadge = document.getElementById('fpsBadge');
 const toggleBrain = document.getElementById('toggleBrain');
 const toggleHeart = document.getElementById('toggleHeart');
 const toggleLungs = document.getElementById('toggleLungs');
+const toggleLabels = document.getElementById('toggleLabels');
 const toggleSkeleton = document.getElementById('toggleSkeleton');
 const toggleVitalMotion = document.getElementById('toggleVitalMotion');
+
+const labelsLayer = document.getElementById('labelsLayer');
+const labelsSvg = document.getElementById('labelsSvg');
 
 const badgeBrain = document.getElementById('badgeBrain');
 const badgeHeart = document.getElementById('badgeHeart');
@@ -24,6 +28,8 @@ const opacitySlider = document.getElementById('opacitySlider');
 const opacityValue = document.getElementById('opacityValue');
 
 const organCards = document.querySelectorAll('.organ-card');
+const modeButtons = document.querySelectorAll('.mode-btn');
+const modeHint = document.getElementById('modeHint');
 const detailTitle = document.getElementById('detailTitle');
 const detailDesc = document.getElementById('detailDesc');
 const detailRegion = document.getElementById('detailRegion');
@@ -117,13 +123,132 @@ const BRAIN_MODEL_BASE_URL = './assets/brain/';
 const HEART_MODEL_BASE_URL = './assets/heart/';
 const LUNGS_MODEL_BASE_URL = './assets/lungs/';
 
+const VIEW_MODES = {
+  head: {
+    hint: 'Aproxime o rosto da câmera para estudar o Cérebro e seus lobos com clareza.',
+    allowHead: true,
+    allowTorso: false,
+    defaultDetail: 'brain'
+  },
+  torso: {
+    hint: 'Enquadre o peito e os ombros para estudar o Coração e os Pulmões em detalhes.',
+    allowHead: false,
+    allowTorso: true,
+    defaultDetail: 'lungs'
+  },
+  full: {
+    hint: 'Afaste-se da câmera para enquadrar cabeça e tronco ao mesmo tempo.',
+    allowHead: true,
+    allowTorso: true,
+    defaultDetail: 'brain'
+  }
+};
+
+let activeViewMode = 'head';
+
+const HEAD_Z = 0.8;
+const TORSO_Z = 0.6;
+const BRAIN_NORMALIZED_WIDTH = 0.844;
+const LUNGS_NORMALIZED_WIDTH = 1.37;
+
 const organToggles = {
   brain: true,
   heart: true,
   lungs: true,
+  labels: true,
   skeleton: true,
   vitalMotion: true
 };
+
+const ANATOMICAL_LABELS = [
+  // Cérebro (âncoras em coordenadas locais do brainMesh)
+  {
+    id: 'brain-frontal',
+    organ: 'brain',
+    title: 'Lobo Frontal',
+    subtitle: 'Raciocínio, fala e decisões',
+    anchor: [-0.18, 0.22, 0.28],
+    side: 'left',
+    color: '#38bdf8'
+  },
+  {
+    id: 'brain-temporal',
+    organ: 'brain',
+    title: 'Lobo Temporal',
+    subtitle: 'Audição, linguagem e memória',
+    anchor: [0.30, -0.02, 0.10],
+    side: 'right',
+    color: '#38bdf8'
+  },
+  {
+    id: 'brain-cerebellum',
+    organ: 'brain',
+    title: 'Cerebelo',
+    subtitle: 'Equilíbrio e coordenação motora',
+    anchor: [-0.22, -0.22, -0.14],
+    side: 'left',
+    color: '#38bdf8'
+  },
+  // Pulmões (âncoras em coordenadas locais do lungsMesh)
+  {
+    id: 'lungs-trachea',
+    organ: 'lungs',
+    title: 'Traqueia',
+    subtitle: 'Conduz o ar até os brônquios',
+    anchor: [0.0, 0.56, 0.08],
+    side: 'left',
+    color: '#fb7185'
+  },
+  {
+    id: 'lungs-bronchi',
+    organ: 'lungs',
+    title: 'Brônquios',
+    subtitle: 'Distribuem o ar nos pulmões',
+    anchor: [-0.20, -0.02, 0.14],
+    side: 'left',
+    color: '#fb7185'
+  },
+  {
+    id: 'lungs-right',
+    organ: 'lungs',
+    title: 'Pulmão Direito',
+    subtitle: '3 lobos • Hematose (O₂/CO₂)',
+    anchor: [-0.42, -0.40, 0.14],
+    side: 'left',
+    color: '#fb7185'
+  },
+  {
+    id: 'lungs-left',
+    organ: 'lungs',
+    title: 'Pulmão Esquerdo',
+    subtitle: '2 lobos • Abriga o coração',
+    anchor: [0.46, -0.46, 0.14],
+    side: 'right',
+    color: '#fb7185'
+  },
+  // Coração (âncoras em coordenadas locais do heartMesh)
+  {
+    id: 'heart-aorta',
+    organ: 'heart',
+    title: 'Artéria Aorta',
+    subtitle: 'Leva sangue oxigenado ao corpo',
+    anchor: [0.02, 0.20, 0.10],
+    side: 'right',
+    color: '#f87171'
+  },
+  {
+    id: 'heart-ventricles',
+    organ: 'heart',
+    title: 'Ventrículos',
+    subtitle: 'Bombeiam sangue (~72 bpm)',
+    anchor: [0.02, -0.06, 0.14],
+    side: 'right',
+    color: '#f87171'
+  }
+];
+
+const labelNodes = new Map();
+const tempLabelVec = new THREE.Vector3();
 
 // Frame rate tracking
 let frameCount = 0;
@@ -245,28 +370,120 @@ function updateAllOrganOpacities() {
   }
 }
 
+function videoNormToStageNorm(u, v) {
+  const mirroredU = 1 - u;
+  const videoW = video.videoWidth || 640;
+  const videoH = video.videoHeight || 480;
+  const stageW = sceneContainer.clientWidth || 640;
+  const stageH = sceneContainer.clientHeight || 400;
+
+  const videoAspect = videoW / videoH;
+  const stageAspect = stageW / stageH;
+
+  let sx = mirroredU;
+  let sy = v;
+
+  if (videoAspect > stageAspect) {
+    // Video is wider than stage: object-fit cover crops left/right
+    const scale = videoAspect / stageAspect;
+    sx = (mirroredU - 0.5) * scale + 0.5;
+  } else {
+    // Video is taller than stage: object-fit cover crops top/bottom
+    const scale = stageAspect / videoAspect;
+    sy = (v - 0.5) * scale + 0.5;
+  }
+
+  return { sx, sy };
+}
+
+function videoNormToWorld(u, v, targetZ) {
+  const { sx, sy } = videoNormToStageNorm(u, v);
+  const ndcX = sx * 2 - 1;
+  const ndcY = 1 - sy * 2;
+  const dist = camera ? camera.position.z - targetZ : 5.0;
+  const fovRad = THREE.MathUtils.degToRad(camera ? camera.fov : 32);
+  const halfH = dist * Math.tan(fovRad * 0.5);
+  const halfW = halfH * (camera ? camera.aspect : 1.6);
+
+  return {
+    x: ndcX * halfW,
+    y: ndcY * halfH,
+    sx,
+    sy
+  };
+}
+
+function setViewMode(mode) {
+  const config = VIEW_MODES[mode];
+  if (!config) {
+    return;
+  }
+
+  activeViewMode = mode;
+
+  modeButtons.forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.mode === mode);
+  });
+
+  if (modeHint) {
+    modeHint.textContent = config.hint;
+  }
+
+  organCards.forEach((card) => {
+    const organ = card.dataset.organ;
+    const inMode = organ === 'brain' ? config.allowHead : config.allowTorso;
+    card.classList.toggle('dimmed', !inMode);
+  });
+
+  selectOrganDetail(config.defaultDetail);
+
+  if (!config.allowHead && headGroup) {
+    headGroup.visible = false;
+    headPose.initialized = false;
+  }
+  if (!config.allowTorso && torsoGroup) {
+    torsoGroup.visible = false;
+    torsoPose.initialized = false;
+  }
+
+  applyOrganToggles();
+}
+
 function applyOrganToggles() {
+  const modeCfg = VIEW_MODES[activeViewMode] || VIEW_MODES.full;
+
   if (brainMesh) {
-    brainMesh.visible = organToggles.brain;
+    brainMesh.visible = organToggles.brain && modeCfg.allowHead;
   }
   if (heartMesh) {
-    heartMesh.visible = organToggles.heart;
+    heartMesh.visible = organToggles.heart && modeCfg.allowTorso;
   }
   if (lungsMesh) {
-    lungsMesh.visible = organToggles.lungs;
+    lungsMesh.visible = organToggles.lungs && modeCfg.allowTorso;
   }
+  if (headGroup && (!organToggles.brain || !modeCfg.allowHead)) {
+    headGroup.visible = false;
+  }
+  if (torsoGroup && ((!organToggles.heart && !organToggles.lungs) || !modeCfg.allowTorso)) {
+    torsoGroup.visible = false;
+  }
+
   if (renderer && threeScene && camera) {
     renderer.render(threeScene, camera);
   }
+  updateAnatomicalLabels();
 }
 
-function updateBadgeState(badgeEl, isEnabled, isTracking) {
+function updateBadgeState(badgeEl, isEnabled, isTracking, isInActiveMode = true) {
   if (!badgeEl) {
     return;
   }
 
   badgeEl.classList.remove('tracking', 'waiting', 'hidden-organ');
-  if (!isEnabled) {
+  if (!isInActiveMode) {
+    badgeEl.textContent = 'Outro modo';
+    badgeEl.classList.add('waiting');
+  } else if (!isEnabled) {
     badgeEl.textContent = 'Oculto';
     badgeEl.classList.add('hidden-organ');
   } else if (isTracking) {
@@ -295,10 +512,23 @@ function selectOrganDetail(organKey) {
 }
 
 function setupUIListeners() {
+  modeButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.mode;
+      if (mode) {
+        setViewMode(mode);
+      }
+    });
+  });
+
   if (toggleBrain) {
     organToggles.brain = toggleBrain.checked;
     toggleBrain.addEventListener('change', (event) => {
       organToggles.brain = event.target.checked;
+      if (organToggles.brain && !VIEW_MODES[activeViewMode].allowHead) {
+        setViewMode('head');
+        return;
+      }
       applyOrganToggles();
     });
   }
@@ -307,6 +537,10 @@ function setupUIListeners() {
     organToggles.heart = toggleHeart.checked;
     toggleHeart.addEventListener('change', (event) => {
       organToggles.heart = event.target.checked;
+      if (organToggles.heart && !VIEW_MODES[activeViewMode].allowTorso) {
+        setViewMode('torso');
+        return;
+      }
       applyOrganToggles();
     });
   }
@@ -315,7 +549,23 @@ function setupUIListeners() {
     organToggles.lungs = toggleLungs.checked;
     toggleLungs.addEventListener('change', (event) => {
       organToggles.lungs = event.target.checked;
+      if (organToggles.lungs && !VIEW_MODES[activeViewMode].allowTorso) {
+        setViewMode('torso');
+        return;
+      }
       applyOrganToggles();
+    });
+  }
+
+  if (toggleLabels) {
+    organToggles.labels = toggleLabels.checked;
+    toggleLabels.addEventListener('change', (event) => {
+      organToggles.labels = event.target.checked;
+      if (!organToggles.labels) {
+        hideAllAnatomicalLabels();
+      } else {
+        updateAnatomicalLabels();
+      }
     });
   }
 
@@ -417,7 +667,7 @@ function setupThreeScene() {
   );
   fallbackBrain.scale.set(0.9, 0.78, 0.72);
   brainMesh.add(fallbackBrain);
-  brainMesh.position.set(0, 0, 0.42);
+  brainMesh.position.set(0, 0, 0);
 
   headGroup.add(brainMesh);
   headGroup.visible = false;
@@ -451,7 +701,7 @@ function setupThreeScene() {
 
   lungsMesh.add(fallbackLeftLung);
   lungsMesh.add(fallbackRightLung);
-  lungsMesh.position.set(0, 0.05, 0.15);
+  lungsMesh.position.set(0, 0, 0);
 
   const heartMaterial = new THREE.MeshStandardMaterial({
     color: 0xef4444,
@@ -469,7 +719,7 @@ function setupThreeScene() {
   );
   fallbackHeart.scale.set(0.9, 1.15, 0.85);
   heartMesh.add(fallbackHeart);
-  heartMesh.position.set(0.065, -0.075, 0.34);
+  heartMesh.position.set(0.065, -0.125, 0.19);
   heartMesh.rotation.set(0.04, -0.08, 0.1);
 
   torsoGroup.add(lungsMesh);
@@ -612,31 +862,43 @@ function updateHeadFromFace(faceLandmarks) {
     return false;
   }
 
-  const eyeCenterX = (leftEye.x + rightEye.x) / 2;
-  const eyeCenterY = (leftEye.y + rightEye.y) / 2;
-  const eyeDistance = Math.max(0.06, Math.hypot(rightEye.x - leftEye.x, rightEye.y - leftEye.y));
-  const faceHeight = Math.max(0.12, chin.y - forehead.y);
+  // Exact world-space projection at HEAD_Z accounting for camera FOV and object-fit: cover
+  const leWorld = videoNormToWorld(leftEye.x, leftEye.y, HEAD_Z);
+  const reWorld = videoNormToWorld(rightEye.x, rightEye.y, HEAD_Z);
+  const noseWorld = videoNormToWorld(nose.x, nose.y, HEAD_Z);
+  const foreheadWorld = videoNormToWorld(forehead.x, forehead.y, HEAD_Z);
+  const chinWorld = videoNormToWorld(chin.x, chin.y, HEAD_Z);
 
-  const yaw = THREE.MathUtils.clamp((nose.x - eyeCenterX) / eyeDistance * 1.8, -1, 1);
-  const expectedNoseY = eyeCenterY + (faceHeight * 0.34);
-  const pitch = THREE.MathUtils.clamp((nose.y - expectedNoseY) / faceHeight * 2.4, -0.8, 0.8);
-  const roll = Math.atan2(rightEye.y - leftEye.y, rightEye.x - leftEye.x);
+  const eyeCenterWorldX = (leWorld.x + reWorld.x) / 2;
+  const eyeCenterWorldY = (leWorld.y + reWorld.y) / 2;
+  const worldEyeDist = Math.max(0.08, Math.hypot(leWorld.x - reWorld.x, leWorld.y - reWorld.y));
+  const worldFaceHeight = Math.max(0.15, foreheadWorld.y - chinWorld.y);
 
-  const brainCenterY = forehead.y + ((chin.y - forehead.y) * 0.3);
-  const mirroredCenterX = 1 - eyeCenterX;
-  const x = (mirroredCenterX - 0.5) * 5.5;
-  const y = (0.5 - brainCenterY) * 4.8;
-  const skullWidth = eyeDistance * 2.55;
-  const scale = THREE.MathUtils.clamp(skullWidth * 2.7, 0.72, 1.35);
+  // Place brain inside the cranial vault (forehead/top of skull, above eyes, not over the nose)
+  const x = THREE.MathUtils.lerp(eyeCenterWorldX, foreheadWorld.x, 0.65);
+  const y = eyeCenterWorldY + (worldEyeDist * 0.50);
 
-  const targetYaw = THREE.MathUtils.clamp(-yaw * 1.15, -1.15, 1.15);
-  const targetPitch = THREE.MathUtils.clamp(pitch, -0.8, 0.8);
-  const targetRoll = THREE.MathUtils.clamp(roll * 1.4, -1.1, 1.1);
+  // Real anatomical brain width (~1.66x outer eye distance), snugly inside the skull at any distance
+  const desiredBrainWidth = worldEyeDist * 1.66;
+  const scale = THREE.MathUtils.clamp(desiredBrainWidth / BRAIN_NORMALIZED_WIDTH, 0.25, 2.2);
+
+  // Compute exact 3D head orientation in mirrored world coordinates
+  const rawYaw = (noseWorld.x - eyeCenterWorldX) / worldEyeDist;
+  const targetYaw = THREE.MathUtils.clamp(rawYaw * 1.65, -1.05, 1.05);
+
+  const expectedNoseY = eyeCenterWorldY - (worldFaceHeight * 0.30);
+  const rawPitch = (expectedNoseY - noseWorld.y) / worldFaceHeight;
+  const targetPitch = THREE.MathUtils.clamp(rawPitch * 1.9, -0.65, 0.65);
+
+  // In mirrored world space, leWorld (landmark 33) is on the right (+X) and reWorld (263) on the left (-X)
+  const dx = leWorld.x - reWorld.x;
+  const dy = leWorld.y - reWorld.y;
+  const targetRoll = THREE.MathUtils.clamp(Math.atan2(dy, Math.max(0.05, dx)), -0.85, 0.85);
 
   smoothHeadPose({ x, y, scale, yaw: targetYaw, pitch: targetPitch, roll: targetRoll });
 
-  headGroup.visible = organToggles.brain;
-  headGroup.position.set(headPose.x, headPose.y, 0.8);
+  headGroup.visible = organToggles.brain && VIEW_MODES[activeViewMode].allowHead;
+  headGroup.position.set(headPose.x, headPose.y, HEAD_Z);
   headGroup.rotation.set(headPose.pitch, headPose.yaw, headPose.roll);
   headGroup.scale.setScalar(headPose.scale);
 
@@ -665,12 +927,10 @@ function updateHeadFromPose(poseLandmarks) {
     return false;
   }
 
-  const eyeCenterX = (leftEye.x + rightEye.x) / 2;
-  const eyeCenterY = (leftEye.y + rightEye.y) / 2;
-  const eyeDistance = Math.hypot(rightEye.x - leftEye.x, rightEye.y - leftEye.y);
+  const eyeDistanceNorm = Math.hypot(rightEye.x - leftEye.x, rightEye.y - leftEye.y);
 
   // Reject collapsed/clustered head points (which happen when head is cut off at top of camera)
-  if (eyeDistance < 0.035) {
+  if (eyeDistanceNorm < 0.025) {
     headGroup.visible = false;
     headPose.initialized = false;
     return false;
@@ -687,23 +947,33 @@ function updateHeadFromPose(poseLandmarks) {
     }
   }
 
-  const yaw = THREE.MathUtils.clamp((nose.x - eyeCenterX) / eyeDistance * 1.5, -1, 1);
-  const roll = Math.atan2(rightEye.y - leftEye.y, rightEye.x - leftEye.x);
+  const leWorld = videoNormToWorld(leftEye.x, leftEye.y, HEAD_Z);
+  const reWorld = videoNormToWorld(rightEye.x, rightEye.y, HEAD_Z);
+  const noseWorld = videoNormToWorld(nose.x, nose.y, HEAD_Z);
 
-  const brainCenterY = eyeCenterY - (eyeDistance * 0.45);
-  const mirroredCenterX = 1 - eyeCenterX;
-  const x = (mirroredCenterX - 0.5) * 5.5;
-  const y = (0.5 - brainCenterY) * 4.8;
-  const skullWidth = eyeDistance * 2.55;
-  const scale = THREE.MathUtils.clamp(skullWidth * 2.7, 0.68, 1.35);
+  const eyeCenterWorldX = (leWorld.x + reWorld.x) / 2;
+  const eyeCenterWorldY = (leWorld.y + reWorld.y) / 2;
+  // Pose eye landmarks (2 & 5) are pupil centers (~0.68 of outer eye distance)
+  const worldPupilDist = Math.max(0.05, Math.hypot(leWorld.x - reWorld.x, leWorld.y - reWorld.y));
+  const estimatedOuterEyeDist = worldPupilDist * 1.45;
 
-  const targetYaw = THREE.MathUtils.clamp(-yaw * 1.15, -1.15, 1.15);
-  const targetRoll = THREE.MathUtils.clamp(roll * 1.2, -1.1, 1.1);
+  const x = eyeCenterWorldX;
+  const y = eyeCenterWorldY + (estimatedOuterEyeDist * 0.50);
+  const desiredBrainWidth = estimatedOuterEyeDist * 1.66;
+  const scale = THREE.MathUtils.clamp(desiredBrainWidth / BRAIN_NORMALIZED_WIDTH, 0.25, 2.2);
+
+  const rawYaw = (noseWorld.x - eyeCenterWorldX) / estimatedOuterEyeDist;
+  const targetYaw = THREE.MathUtils.clamp(rawYaw * 1.5, -1.0, 1.0);
+
+  // Pose landmark 2 is user's left eye (screen left -X), landmark 5 is user's right eye (screen right +X)
+  const dx = reWorld.x - leWorld.x;
+  const dy = reWorld.y - leWorld.y;
+  const targetRoll = THREE.MathUtils.clamp(Math.atan2(dy, Math.max(0.04, dx)), -0.85, 0.85);
 
   smoothHeadPose({ x, y, scale, yaw: targetYaw, pitch: 0, roll: targetRoll });
 
-  headGroup.visible = organToggles.brain;
-  headGroup.position.set(headPose.x, headPose.y, 0.8);
+  headGroup.visible = organToggles.brain && VIEW_MODES[activeViewMode].allowHead;
+  headGroup.position.set(headPose.x, headPose.y, HEAD_Z);
   headGroup.rotation.set(headPose.pitch, headPose.yaw, headPose.roll);
   headGroup.scale.setScalar(headPose.scale);
 
@@ -726,55 +996,59 @@ function updateTorsoFromPose(poseLandmarks) {
     return false;
   }
 
-  const shoulderMidX = (leftShoulder.x + rightShoulder.x) / 2;
-  const shoulderMidY = (leftShoulder.y + rightShoulder.y) / 2;
-  const shoulderWidth = Math.max(
-    0.08,
-    Math.hypot(leftShoulder.x - rightShoulder.x, leftShoulder.y - rightShoulder.y)
+  const lsWorld = videoNormToWorld(leftShoulder.x, leftShoulder.y, TORSO_Z);
+  const rsWorld = videoNormToWorld(rightShoulder.x, rightShoulder.y, TORSO_Z);
+
+  const shoulderMidWorldX = (lsWorld.x + rsWorld.x) / 2;
+  const shoulderMidWorldY = (lsWorld.y + rsWorld.y) / 2;
+  const worldShoulderWidth = Math.max(
+    0.12,
+    Math.hypot(rsWorld.x - lsWorld.x, rsWorld.y - lsWorld.y)
   );
 
-  // Smoothly update torso ratio only when hips are clearly visible inside the frame
+  // Blend X slightly with hips only when clearly visible inside the frame
   const hipsConfident =
     isLandmarkConfident(leftHip, 0.6, 0.03) &&
     isLandmarkConfident(rightHip, 0.6, 0.03);
 
-  let chestCenterX = shoulderMidX;
+  let x = shoulderMidWorldX;
   if (hipsConfident) {
-    const hipMidX = (leftHip.x + rightHip.x) / 2;
-    const hipMidY = (leftHip.y + rightHip.y) / 2;
-    const rawRatio = THREE.MathUtils.clamp((hipMidY - shoulderMidY) / shoulderWidth, 0.95, 1.65);
-    torsoPose.torsoRatio = THREE.MathUtils.lerp(torsoPose.torsoRatio, rawRatio, 0.08);
-    chestCenterX = THREE.MathUtils.lerp(shoulderMidX, hipMidX, 0.22);
+    const lhWorld = videoNormToWorld(leftHip.x, leftHip.y, TORSO_Z);
+    const rhWorld = videoNormToWorld(rightHip.x, rightHip.y, TORSO_Z);
+    const hipMidWorldX = (lhWorld.x + rhWorld.x) / 2;
+    x = THREE.MathUtils.lerp(shoulderMidWorldX, hipMidWorldX, 0.18);
   }
 
-  // Anchor chest Y primarily to shoulders + smoothed torso ratio so hip jitter never causes vertical jumps
-  const chestCenterY = shoulderMidY + (shoulderWidth * torsoPose.torsoRatio * 0.34);
+  // Anatomically anchor chest center below shoulder midpoint so trachea reaches base of neck
+  // and lungs stay cleanly inside the ribcage at any camera distance
+  const y = shoulderMidWorldY - (worldShoulderWidth * 0.37);
 
-  const mirroredCenterX = 1 - chestCenterX;
-  const x = (mirroredCenterX - 0.5) * 5.5;
-  const y = (0.5 - chestCenterY) * 4.8;
+  // Lungs width (~78% of shoulder-joint width) keeps them strictly inside the ribcage
+  const desiredLungsWidth = worldShoulderWidth * 0.78;
+  const scale = THREE.MathUtils.clamp(desiredLungsWidth / LUNGS_NORMALIZED_WIDTH, 0.25, 2.2);
 
-  const scale = THREE.MathUtils.clamp(shoulderWidth * 2.82, 0.55, 1.85);
+  // Exact screen-space shoulder roll (rsWorld is screen right +X, lsWorld is screen left -X)
+  const dx = rsWorld.x - lsWorld.x;
+  const dy = rsWorld.y - lsWorld.y;
+  const roll = THREE.MathUtils.clamp(Math.atan2(dy, Math.max(0.08, Math.abs(dx))), -0.45, 0.45);
 
-  const dxScreen = (1 - leftShoulder.x) - (1 - rightShoulder.x);
-  const dyScreen = leftShoulder.y - rightShoulder.y;
-  const roll = THREE.MathUtils.clamp(Math.atan2(-dyScreen, Math.max(0.06, Math.abs(dxScreen))), -0.65, 0.65);
-
+  // Heavily damped Z-based yaw so uneven room lighting does not tilt the torso artificially
+  const rawShoulderWidth = Math.max(0.08, Math.hypot(leftShoulder.x - rightShoulder.x, leftShoulder.y - rightShoulder.y));
   const zDiff = (rightShoulder.z || 0) - (leftShoulder.z || 0);
-  const yaw = THREE.MathUtils.clamp((zDiff / shoulderWidth) * 0.75, -0.75, 0.75);
+  const yaw = THREE.MathUtils.clamp((zDiff / rawShoulderWidth) * 0.30, -0.40, 0.40);
 
   smoothTorsoPose({ x, y, scale, yaw, pitch: 0, roll });
 
-  torsoGroup.visible = organToggles.heart || organToggles.lungs;
-  torsoGroup.position.set(torsoPose.x, torsoPose.y, 0.6);
+  torsoGroup.visible = (organToggles.heart || organToggles.lungs) && VIEW_MODES[activeViewMode].allowTorso;
+  torsoGroup.position.set(torsoPose.x, torsoPose.y, TORSO_Z);
   torsoGroup.rotation.set(torsoPose.pitch, torsoPose.yaw, torsoPose.roll);
   torsoGroup.scale.setScalar(torsoPose.scale);
 
   if (heartMesh) {
-    heartMesh.visible = organToggles.heart;
+    heartMesh.visible = organToggles.heart && VIEW_MODES[activeViewMode].allowTorso;
   }
   if (lungsMesh) {
-    lungsMesh.visible = organToggles.lungs;
+    lungsMesh.visible = organToggles.lungs && VIEW_MODES[activeViewMode].allowTorso;
   }
 
   return true;
@@ -1019,17 +1293,19 @@ function processFrame() {
     lastVideoTime = video.currentTime;
     ctx.clearRect(0, 0, poseCanvas.width, poseCanvas.height);
 
+    const modeCfg = VIEW_MODES[activeViewMode] || VIEW_MODES.full;
+
     let rawPoseLandmarks = null;
     let faceLandmarks = null;
 
-    if (poseLandmarker) {
+    if (poseLandmarker && (modeCfg.allowTorso || activeViewMode === 'full')) {
       const poseResult = poseLandmarker.detectForVideo(video, now);
       if (poseResult.landmarks && poseResult.landmarks.length > 0) {
         rawPoseLandmarks = poseResult.landmarks[0];
       }
     }
 
-    if (faceLandmarker) {
+    if (faceLandmarker && modeCfg.allowHead) {
       const faceResult = faceLandmarker.detectForVideo(video, now + 0.1);
       if (faceResult.faceLandmarks && faceResult.faceLandmarks.length > 0) {
         faceLandmarks = faceResult.faceLandmarks[0];
@@ -1041,7 +1317,7 @@ function processFrame() {
     let headDetected = false;
     let torsoDetected = false;
 
-    if (poseLandmarks) {
+    if (modeCfg.allowTorso && poseLandmarks) {
       drawSkeleton(poseLandmarks);
       torsoDetected = updateTorsoFromPose(poseLandmarks);
     } else if (torsoGroup) {
@@ -1049,19 +1325,24 @@ function processFrame() {
       torsoPose.initialized = false;
     }
 
-    if (faceLandmarks) {
-      drawFaceLandmarks(faceLandmarks);
-      headDetected = updateHeadFromFace(faceLandmarks);
-    } else if (poseLandmarks) {
-      headDetected = updateHeadFromPose(poseLandmarks);
+    if (modeCfg.allowHead) {
+      if (faceLandmarks) {
+        drawFaceLandmarks(faceLandmarks);
+        headDetected = updateHeadFromFace(faceLandmarks);
+      } else if (poseLandmarks) {
+        headDetected = updateHeadFromPose(poseLandmarks);
+      } else if (headGroup) {
+        headGroup.visible = false;
+        headPose.initialized = false;
+      }
     } else if (headGroup) {
       headGroup.visible = false;
       headPose.initialized = false;
     }
 
-    updateBadgeState(badgeBrain, organToggles.brain, headDetected);
-    updateBadgeState(badgeHeart, organToggles.heart, torsoDetected);
-    updateBadgeState(badgeLungs, organToggles.lungs, torsoDetected);
+    updateBadgeState(badgeBrain, organToggles.brain, headDetected, modeCfg.allowHead);
+    updateBadgeState(badgeHeart, organToggles.heart, torsoDetected, modeCfg.allowTorso);
+    updateBadgeState(badgeLungs, organToggles.lungs, torsoDetected, modeCfg.allowTorso);
 
     if (headDetected || torsoDetected) {
       const detectedParts = [];
@@ -1084,7 +1365,13 @@ function processFrame() {
     } else if (poseLandmarks) {
       updateStatus(true);
     } else {
-      updateStatus(false);
+      statusPill.textContent = modeCfg.allowHead && !modeCfg.allowTorso
+        ? 'Posicione o rosto em frente à câmera'
+        : !modeCfg.allowHead && modeCfg.allowTorso
+          ? 'Enquadre o tórax e os ombros na câmera'
+          : 'Corpo não detectado';
+      statusPill.classList.remove('detected');
+      statusPill.classList.add('not-detected');
     }
   }
 
@@ -1093,6 +1380,230 @@ function processFrame() {
   if (renderer && threeScene && camera) {
     renderer.render(threeScene, camera);
   }
+
+  updateAnatomicalLabels();
+}
+
+function setupAnatomicalLabels() {
+  if (!labelsLayer || !labelsSvg || labelNodes.size > 0) {
+    return;
+  }
+
+  const svgNS = 'http://www.w3.org/2000/svg';
+
+  ANATOMICAL_LABELS.forEach((item) => {
+    const el = document.createElement('div');
+    el.className = `ar-label ar-label--${item.organ}`;
+    el.innerHTML = `<span class="ar-label-title">${item.title}</span><span class="ar-label-sub">${item.subtitle}</span>`;
+    labelsLayer.appendChild(el);
+
+    const line = document.createElementNS(svgNS, 'polyline');
+    line.setAttribute('fill', 'none');
+    line.setAttribute('stroke', item.color);
+    line.setAttribute('stroke-width', '1.6');
+    line.setAttribute('stroke-opacity', '0.82');
+    line.setAttribute('stroke-linecap', 'round');
+    line.setAttribute('stroke-linejoin', 'round');
+    line.style.display = 'none';
+    labelsSvg.appendChild(line);
+
+    const halo = document.createElementNS(svgNS, 'circle');
+    halo.setAttribute('r', '5.5');
+    halo.setAttribute('fill', item.color);
+    halo.setAttribute('fill-opacity', '0.28');
+    halo.style.display = 'none';
+    labelsSvg.appendChild(halo);
+
+    const dot = document.createElementNS(svgNS, 'circle');
+    dot.setAttribute('r', '2.8');
+    dot.setAttribute('fill', '#f8fafc');
+    dot.setAttribute('stroke', item.color);
+    dot.setAttribute('stroke-width', '1.5');
+    dot.style.display = 'none';
+    labelsSvg.appendChild(dot);
+
+    labelNodes.set(item.id, { item, el, line, halo, dot });
+  });
+}
+
+function hideAllAnatomicalLabels() {
+  labelNodes.forEach(({ el, line, halo, dot }) => {
+    el.classList.remove('visible');
+    line.style.display = 'none';
+    halo.style.display = 'none';
+    dot.style.display = 'none';
+  });
+}
+
+function resolveLabelColumnCollisions(items, minGap, minY, maxY) {
+  if (items.length === 0) {
+    return;
+  }
+
+  items.sort((a, b) => a.labelY - b.labelY);
+
+  // Forward pass: push overlapping labels down
+  for (let i = 0; i < items.length; i++) {
+    if (i === 0) {
+      items[i].labelY = Math.max(minY, items[i].labelY);
+    } else {
+      const prevBottom = items[i - 1].labelY + minGap;
+      if (items[i].labelY < prevBottom) {
+        items[i].labelY = prevBottom;
+      }
+    }
+  }
+
+  // Backward pass: clamp to bottom edge and push up if needed
+  const last = items[items.length - 1];
+  if (last.labelY > maxY) {
+    last.labelY = maxY;
+    for (let i = items.length - 2; i >= 0; i--) {
+      const nextTop = items[i + 1].labelY - minGap;
+      if (items[i].labelY > nextTop) {
+        items[i].labelY = nextTop;
+      }
+    }
+    if (items[0].labelY < minY) {
+      items[0].labelY = minY;
+    }
+  }
+}
+
+function updateAnatomicalLabels() {
+  if (!labelsLayer || !labelsSvg || !threeScene || !camera || labelNodes.size === 0) {
+    return;
+  }
+
+  if (!organToggles.labels) {
+    hideAllAnatomicalLabels();
+    return;
+  }
+
+  const stageW = sceneContainer.clientWidth;
+  const stageH = sceneContainer.clientHeight;
+  if (!stageW || !stageH) {
+    return;
+  }
+
+  threeScene.updateMatrixWorld(true);
+
+  const leftColumn = [];
+  const rightColumn = [];
+
+  const modeCfg = VIEW_MODES[activeViewMode] || VIEW_MODES.full;
+
+  labelNodes.forEach(({ item, el, line, halo, dot }) => {
+    let mesh = null;
+    let isVisible = false;
+
+    if (item.organ === 'brain') {
+      mesh = brainMesh;
+      isVisible = Boolean(headGroup && headGroup.visible && organToggles.brain && modeCfg.allowHead);
+    } else if (item.organ === 'heart') {
+      mesh = heartMesh;
+      isVisible = Boolean(torsoGroup && torsoGroup.visible && organToggles.heart && modeCfg.allowTorso);
+    } else if (item.organ === 'lungs') {
+      mesh = lungsMesh;
+      isVisible = Boolean(torsoGroup && torsoGroup.visible && organToggles.lungs && modeCfg.allowTorso);
+    }
+
+    if (!isVisible || !mesh) {
+      el.classList.remove('visible');
+      line.style.display = 'none';
+      halo.style.display = 'none';
+      dot.style.display = 'none';
+      return;
+    }
+
+    tempLabelVec.set(item.anchor[0], item.anchor[1], item.anchor[2]);
+    mesh.localToWorld(tempLabelVec);
+    tempLabelVec.project(camera);
+
+    const ax = (tempLabelVec.x * 0.5 + 0.5) * stageW;
+    const ay = (-tempLabelVec.y * 0.5 + 0.5) * stageH;
+
+    // Hide if outside camera frustum or clipped outside video stage
+    if (tempLabelVec.z > 1 || ax < 14 || ax > stageW - 14 || ay < 14 || ay > stageH - 14) {
+      el.classList.remove('visible');
+      line.style.display = 'none';
+      halo.style.display = 'none';
+      dot.style.display = 'none';
+      return;
+    }
+
+    const boxW = el.offsetWidth || 168;
+    const boxH = el.offsetHeight || 38;
+    const entry = {
+      item,
+      el,
+      line,
+      halo,
+      dot,
+      ax,
+      ay,
+      boxW,
+      boxH,
+      labelY: ay
+    };
+
+    if (item.side === 'left') {
+      leftColumn.push(entry);
+    } else {
+      rightColumn.push(entry);
+    }
+  });
+
+  const minY = 56; // Keep clear of top HUD tags
+  const maxY = stageH - 34;
+  const minGap = 48;
+
+  resolveLabelColumnCollisions(leftColumn, minGap, minY, maxY);
+  resolveLabelColumnCollisions(rightColumn, minGap, minY, maxY);
+
+  const renderColumn = (column, isLeft) => {
+    column.forEach((entry) => {
+      const { el, line, halo, dot, ax, ay, boxW, boxH, labelY } = entry;
+      const margin = 12;
+      const horizontalReach = Math.min(135, Math.max(72, stageW * 0.16));
+
+      let boxX;
+      let edgeX;
+      let elbowX;
+
+      if (isLeft) {
+        boxX = THREE.MathUtils.clamp(ax - horizontalReach - boxW, margin, Math.max(margin, ax - boxW - 22));
+        edgeX = boxX + boxW;
+        elbowX = Math.min(ax - 12, edgeX + 16);
+      } else {
+        boxX = THREE.MathUtils.clamp(ax + horizontalReach, Math.min(stageW - boxW - margin, ax + 22), stageW - boxW - margin);
+        edgeX = boxX;
+        elbowX = Math.max(ax + 12, edgeX - 16);
+      }
+
+      const boxTop = labelY - boxH / 2;
+
+      el.style.transform = `translate3d(${boxX.toFixed(1)}px, ${boxTop.toFixed(1)}px, 0)`;
+      el.classList.add('visible');
+
+      line.setAttribute(
+        'points',
+        `${ax.toFixed(1)},${ay.toFixed(1)} ${elbowX.toFixed(1)},${labelY.toFixed(1)} ${edgeX.toFixed(1)},${labelY.toFixed(1)}`
+      );
+      line.style.display = '';
+
+      halo.setAttribute('cx', ax.toFixed(1));
+      halo.setAttribute('cy', ay.toFixed(1));
+      halo.style.display = '';
+
+      dot.setAttribute('cx', ax.toFixed(1));
+      dot.setAttribute('cy', ay.toFixed(1));
+      dot.style.display = '';
+    });
+  };
+
+  renderColumn(leftColumn, true);
+  renderColumn(rightColumn, false);
 }
 
 function startDetectionLoop() {
@@ -1178,5 +1689,7 @@ startCameraBtn.addEventListener('click', () => {
   startCamera();
 });
 setupUIListeners();
+setupAnatomicalLabels();
 setupThreeScene();
+setViewMode('head');
 updateStatus(false);

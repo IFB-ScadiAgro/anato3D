@@ -179,6 +179,7 @@ h1 {
 }
 
 #poseCanvas {
+  object-fit: cover;
   pointer-events: none;
   z-index: 2;
 }
@@ -194,12 +195,78 @@ h1 {
   height: 100% !important;
 }
 
+.labels-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.labels-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.ar-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: 176px;
+  padding: 5px 8px;
+  border-radius: 9px;
+  background: rgba(7, 17, 28, 0.86);
+  border: 1px solid rgba(125, 211, 252, 0.35);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  color: var(--text);
+  opacity: 0;
+  will-change: transform, opacity;
+  transition: opacity 0.16s ease;
+}
+
+.ar-label.visible {
+  opacity: 1;
+}
+
+.ar-label--brain {
+  border-left: 3px solid #38bdf8;
+}
+
+.ar-label--heart {
+  border-left: 3px solid #f87171;
+}
+
+.ar-label--lungs {
+  border-left: 3px solid #fb7185;
+}
+
+.ar-label-title {
+  display: block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  line-height: 1.2;
+  color: #f0f9ff;
+}
+
+.ar-label-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.64rem;
+  line-height: 1.25;
+  color: #b6cde0;
+}
+
 .stage-hud-top {
   position: absolute;
   top: 12px;
   left: 12px;
   right: 12px;
-  z-index: 4;
+  z-index: 5;
   display: flex;
   justify-content: space-between;
   pointer-events: none;
@@ -316,13 +383,59 @@ h1 {
 
 .side-panel h2 {
   margin: 0;
-  font-size: 1.25rem;
+  font-size: 1.12rem;
   letter-spacing: 0.05em;
 }
 
 .section-subtitle {
   font-size: 0.74rem;
   color: var(--muted);
+}
+
+.mode-switcher {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(8, 17, 28, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.mode-btn {
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  padding: 0.5rem 0.35rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.mode-btn:hover {
+  color: var(--text);
+  background: rgba(125, 211, 252, 0.08);
+}
+
+.mode-btn.active {
+  background: linear-gradient(135deg, rgba(94, 234, 212, 0.24), rgba(45, 212, 191, 0.14));
+  border-color: rgba(94, 234, 212, 0.55);
+  color: #e6fffa;
+  box-shadow: 0 4px 12px rgba(45, 212, 191, 0.16);
+}
+
+.mode-hint {
+  margin: 2px 0 0;
+  font-size: 0.76rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.organ-card.dimmed {
+  opacity: 0.52;
 }
 
 .organ-card {
